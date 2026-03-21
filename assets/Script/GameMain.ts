@@ -15,11 +15,15 @@ import {
     Sprite,
     Color,
     Camera,
+    Widget,
+    UIOpacity,
+    tween,
+    Tween,
 } from 'cc';
 import { Cake } from './Cake';
 import { Fly, FlyKind } from './Fly';
 import { LevelState } from './LevelState';
-import { drawTableBackdrop } from './PixelDraw';
+import { drawGardenBackdrop } from './PixelDraw';
 const { ccclass, property } = _decorator;
 
 @ccclass('GameMain')
@@ -60,27 +64,39 @@ export class GameMain extends Component {
     private _isGameOver = false;
     private _isPaused = false;
     private _cake: Cake | null = null;
-    private _pendingAdvance = false;
+    private _toastRoot: Node | null = null;
 
     start() {
         this._timer = this.gameDuration;
         this._score = 0;
         this._isGameOver = false;
         this._isPaused = false;
-        this._pendingAdvance = false;
 
         this._cake = this.cakeNode.getComponent(Cake);
 
+        this.expandUiRoot();
         this.setupPixelBackground();
         this.styleHudPixel();
+        this.layoutTopHud();
+        this.layoutBottomButtons();
+
         const cam = this.node.getChildByName('Camera')?.getComponent(Camera);
         if (cam) {
-            cam.clearColor = new Color(152, 168, 120, 255);
+            cam.clearColor = new Color(120, 168, 208, 255);
         }
 
         this.updateUI();
         this.gameOverNode.active = false;
         this.pauseNode.active = false;
+    }
+
+    private expandUiRoot() {
+        const ui = this.node.getChildByName('UI');
+        const cu = this.node.getComponent(UITransform);
+        const uu = ui?.getComponent(UITransform);
+        if (ui && cu && uu) {
+            uu.setContentSize(cu.contentSize);
+        }
     }
 
     private setupPixelBackground() {
@@ -99,12 +115,12 @@ export class GameMain extends Component {
         if (ut) {
             ut.setContentSize(w, h);
         }
-        drawTableBackdrop(g, w * 0.5, h * 0.5);
+        drawGardenBackdrop(g, w * 0.5, h * 0.5);
     }
 
     private styleHudPixel() {
         const cream = new Color(248, 232, 184, 255);
-        const ink = new Color(48, 56, 32, 255);
+        const ink = new Color(32, 40, 24, 255);
         const labels = [this.scoreLabel, this.timerLabel, this.gameOverLabel];
         for (const lb of labels) {
             if (!lb) continue;
@@ -114,6 +130,9 @@ export class GameMain extends Component {
             lb.outlineWidth = 2;
             lb.fontSize = 22;
             lb.lineHeight = 26;
+            lb.useSystemFont = true;
+            lb.fontFamily = 'Courier New';
+            lb.isBold = true;
         }
         const cakeLb = this.cakeNode.getComponent(Cake)?.healthLabel;
         if (cakeLb) {
@@ -121,9 +140,96 @@ export class GameMain extends Component {
             cakeLb.enableOutline = true;
             cakeLb.outlineColor = ink;
             cakeLb.outlineWidth = 2;
+            cakeLb.fontSize = 22;
+            cakeLb.lineHeight = 26;
+            cakeLb.useSystemFont = true;
+            cakeLb.fontFamily = 'Courier New';
+            cakeLb.isBold = true;
         }
         this.styleBarPixel();
         this.styleButtonsPixel();
+    }
+
+    private layoutTopHud() {
+        const pin = (n: Node, fn: (w: Widget) => void) => {
+            let w = n.getComponent(Widget);
+            if (!w) {
+                w = n.addComponent(Widget);
+            }
+            w.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+            w.target = this.node;
+            fn(w);
+        };
+
+        if (this.scoreLabel?.node) {
+            pin(this.scoreLabel.node, (w) => {
+                w.isAlignTop = true;
+                w.isAlignLeft = true;
+                w.isAlignHorizontalCenter = false;
+                w.isAlignRight = false;
+                w.top = 18;
+                w.left = 22;
+            });
+        }
+        if (this.timerLabel?.node) {
+            pin(this.timerLabel.node, (w) => {
+                w.isAlignTop = true;
+                w.isAlignRight = true;
+                w.isAlignLeft = false;
+                w.top = 18;
+                w.right = 22;
+            });
+        }
+
+        const ui = this.node.getChildByName('UI');
+        const hb = ui?.getChildByName('HealthBar');
+        const hl = ui?.getChildByName('HealthLabel');
+        if (hb) {
+            pin(hb, (w) => {
+                w.isAlignTop = true;
+                w.isAlignHorizontalCenter = true;
+                w.isAlignLeft = false;
+                w.isAlignRight = false;
+                w.top = 52;
+            });
+        }
+        if (hl) {
+            pin(hl, (w) => {
+                w.isAlignTop = true;
+                w.isAlignHorizontalCenter = true;
+                w.isAlignLeft = false;
+                w.isAlignRight = false;
+                w.top = 20;
+            });
+        }
+    }
+
+    private layoutBottomButtons() {
+        const ui = this.node.getChildByName('UI');
+        if (!ui) return;
+        const pin = (name: string, fn: (w: Widget) => void) => {
+            const n = ui!.getChildByName(name);
+            if (!n) return;
+            let w = n.getComponent(Widget);
+            if (!w) {
+                w = n.addComponent(Widget);
+            }
+            w.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+            w.target = this.node;
+            fn(w);
+        };
+        pin('PauseBtn', (w) => {
+            w.isAlignBottom = true;
+            w.isAlignLeft = true;
+            w.bottom = 24;
+            w.left = 36;
+        });
+        pin('ExitBtn', (w) => {
+            w.isAlignBottom = true;
+            w.isAlignRight = true;
+            w.bottom = 24;
+            w.right = 36;
+        });
     }
 
     private styleBarPixel() {
@@ -153,8 +259,60 @@ export class GameMain extends Component {
                 lab.enableOutline = true;
                 lab.outlineColor = new Color(248, 240, 200, 255);
                 lab.outlineWidth = 1;
+                lab.useSystemFont = true;
+                lab.fontFamily = 'Courier New';
+                lab.isBold = true;
             }
         }
+    }
+
+    private ensureToastLayer() {
+        if (this._toastRoot?.isValid) return;
+        const n = new Node('LevelToast');
+        this.node.addChild(n);
+        const ut = n.addComponent(UITransform);
+        ut.setContentSize(520, 80);
+        const w = n.addComponent(Widget);
+        w.isAlignTop = true;
+        w.isAlignHorizontalCenter = true;
+        w.top = 200;
+        w.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        w.target = this.node;
+        const lb = n.addComponent(Label);
+        lb.string = '';
+        lb.fontSize = 32;
+        lb.lineHeight = 36;
+        lb.useSystemFont = true;
+        lb.fontFamily = 'Courier New';
+        lb.isBold = true;
+        lb.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lb.verticalAlign = Label.VerticalAlign.CENTER;
+        lb.color = new Color(248, 240, 200, 255);
+        lb.enableOutline = true;
+        lb.outlineColor = new Color(24, 32, 20, 255);
+        lb.outlineWidth = 4;
+        n.addComponent(UIOpacity);
+        n.active = false;
+        this._toastRoot = n;
+    }
+
+    private showLevelToast(text: string) {
+        this.ensureToastLayer();
+        const n = this._toastRoot!;
+        const op = n.getComponent(UIOpacity)!;
+        const lb = n.getComponent(Label)!;
+        lb.string = text;
+        n.active = true;
+        op.opacity = 0;
+        Tween.stopAllByTarget(op);
+        tween(op)
+            .to(0.22, { opacity: 255 })
+            .delay(1.65)
+            .to(0.48, { opacity: 0 })
+            .call(() => {
+                n.active = false;
+            })
+            .start();
     }
 
     update(deltaTime: number) {
@@ -255,24 +413,33 @@ export class GameMain extends Component {
     }
 
     checkWinCondition() {
-        if (this._cake && this._cake.currentHealth > 0) {
-            this.gameOver(true);
+        if (!this._cake) return;
+        if (this._cake.currentHealth > 0) {
+            if (LevelState.current < 3) {
+                this.onLevelClearSoft();
+            } else {
+                this.gameOver(true);
+            }
         } else {
             this.gameOver(false);
         }
     }
 
+    private onLevelClearSoft() {
+        LevelState.advance();
+        this._timer = this.gameDuration;
+        this._score = 0;
+        this._spawnTimer = 0;
+        this._cake?.resetHealth();
+        this.flyLayer.destroyAllChildren();
+        const msg = LevelState.current === 2 ? '第二关开始' : '第三关开始';
+        this.showLevelToast(msg);
+    }
+
     gameOver(win: boolean) {
         this._isGameOver = true;
         this.gameOverNode.active = true;
-        if (win && LevelState.current < 3) {
-            this.gameOverLabel.string = `关卡${LevelState.current}完成`;
-            LevelState.advance();
-            this._pendingAdvance = true;
-            this.scheduleOnce(() => {
-                this.beginNextLevel();
-            }, 1.4);
-        } else if (win) {
+        if (win) {
             this.gameOverLabel.string = '通关胜利';
         } else {
             this.gameOverLabel.string = '失败';
@@ -280,20 +447,9 @@ export class GameMain extends Component {
         this.flyLayer.destroyAllChildren();
     }
 
-    private beginNextLevel() {
-        if (!this._pendingAdvance) return;
-        this._pendingAdvance = false;
-        this._isGameOver = false;
-        this.gameOverNode.active = false;
-        this._timer = this.gameDuration;
-        this._score = 0;
-        this._spawnTimer = 0;
-        this._cake?.resetHealth();
-    }
-
     updateUI() {
         if (this.timerLabel) {
-            this.timerLabel.string = `L${LevelState.current}/3  ${Math.ceil(this._timer)}s`;
+            this.timerLabel.string = `${Math.ceil(this._timer)}s`;
         }
         if (this.scoreLabel) {
             this.scoreLabel.string = `消灭 ${this._score}`;

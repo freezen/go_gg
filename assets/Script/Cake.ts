@@ -26,7 +26,7 @@ export class Cake extends Component {
         this._graphics = this.getComponent(Graphics) || this.addComponent(Graphics);
         const ut = this.getComponent(UITransform);
         if (ut) {
-            ut.setContentSize(140, 120);
+            ut.setContentSize(160, 150);
         }
         drawCakePixels(this._graphics, 4);
         this.updateUI();
