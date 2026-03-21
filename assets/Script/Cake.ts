@@ -1,5 +1,6 @@
 
-import { _decorator, Component, Node, ProgressBar, Label } from 'cc';
+import { _decorator, Component, ProgressBar, Label, Sprite, Graphics, UITransform } from 'cc';
+import { drawCakePixels } from './PixelDraw';
 const { ccclass, property } = _decorator;
 
 @ccclass('Cake')
@@ -13,11 +14,30 @@ export class Cake extends Component {
     @property(Label)
     healthLabel: Label = null!;
 
-    private _currentHealth: number = 0;
+    private _currentHealth = 0;
+    private _graphics: Graphics | null = null;
 
     start() {
         this._currentHealth = this.maxHealth;
+        const sp = this.getComponent(Sprite);
+        if (sp) {
+            sp.enabled = false;
+        }
+        this._graphics = this.getComponent(Graphics) || this.addComponent(Graphics);
+        const ut = this.getComponent(UITransform);
+        if (ut) {
+            ut.setContentSize(140, 120);
+        }
+        drawCakePixels(this._graphics, 4);
         this.updateUI();
+    }
+
+    resetHealth() {
+        this._currentHealth = this.maxHealth;
+        this.updateUI();
+        if (this._graphics) {
+            drawCakePixels(this._graphics, 4);
+        }
     }
 
     takeDamage(amount: number) {
