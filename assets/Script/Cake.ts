@@ -1,6 +1,6 @@
 
 import { _decorator, Component, ProgressBar, Label, Sprite, Graphics, UITransform } from 'cc';
-import { drawCakePixels } from './PixelDraw';
+import { createCakeCanvas, spriteFrameFromCanvas } from './ProceduralTextures';
 const { ccclass, property } = _decorator;
 
 @ccclass('Cake')
@@ -15,29 +15,38 @@ export class Cake extends Component {
     healthLabel: Label = null!;
 
     private _currentHealth = 0;
-    private _graphics: Graphics | null = null;
 
     start() {
         this._currentHealth = this.maxHealth;
-        const sp = this.getComponent(Sprite);
-        if (sp) {
-            sp.enabled = false;
-        }
-        this._graphics = this.getComponent(Graphics) || this.addComponent(Graphics);
         const ut = this.getComponent(UITransform);
         if (ut) {
             ut.setContentSize(160, 150);
         }
-        drawCakePixels(this._graphics, 4);
+        const apply = () => {
+            if (typeof document !== 'undefined' && document.createElement) {
+                const gComp = this.getComponent(Graphics);
+                if (gComp) {
+                    gComp.destroy();
+                }
+                const canvas = createCakeCanvas();
+                const sf = spriteFrameFromCanvas(canvas);
+                let sp = this.getComponent(Sprite);
+                if (!sp) {
+                    sp = this.addComponent(Sprite);
+                }
+                sp.spriteFrame = sf;
+                sp.sizeMode = Sprite.SizeMode.CUSTOM;
+                sp.type = Sprite.Type.SIMPLE;
+            }
+        };
+        apply();
+        this.scheduleOnce(apply, 0);
         this.updateUI();
     }
 
     resetHealth() {
         this._currentHealth = this.maxHealth;
         this.updateUI();
-        if (this._graphics) {
-            drawCakePixels(this._graphics, 4);
-        }
     }
 
     takeDamage(amount: number) {

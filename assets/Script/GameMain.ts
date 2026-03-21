@@ -10,21 +10,25 @@ import {
     Vec3,
     v3,
     UITransform,
-    Graphics,
     view,
     Sprite,
+    Graphics,
     Color,
     Camera,
     Widget,
     UIOpacity,
     tween,
     Tween,
+    ResolutionPolicy,
 } from 'cc';
 import { Cake } from './Cake';
 import { Fly, FlyKind } from './Fly';
 import { LevelState } from './LevelState';
-import { drawGardenBackdrop } from './PixelDraw';
+import { createGardenCanvas, spriteFrameFromCanvas } from './ProceduralTextures';
 const { ccclass, property } = _decorator;
+
+const DESIGN_W = 750;
+const DESIGN_H = 1334;
 
 @ccclass('GameMain')
 export class GameMain extends Component {
@@ -66,6 +70,19 @@ export class GameMain extends Component {
     private _cake: Cake | null = null;
     private _toastRoot: Node | null = null;
 
+    onLoad() {
+        view.setDesignResolutionSize(DESIGN_W, DESIGN_H, ResolutionPolicy.FIXED_WIDTH);
+        view.on('canvas-resize', this._onCanvasResize, this);
+    }
+
+    onDestroy() {
+        view.off('canvas-resize', this._onCanvasResize, this);
+    }
+
+    private _onCanvasResize = () => {
+        this.applyScreenFit();
+    };
+
     start() {
         this._timer = this.gameDuration;
         this._score = 0;
@@ -74,11 +91,8 @@ export class GameMain extends Component {
 
         this._cake = this.cakeNode.getComponent(Cake);
 
-        this.expandUiRoot();
-        this.setupPixelBackground();
         this.styleHudPixel();
-        this.layoutTopHud();
-        this.layoutBottomButtons();
+        this.applyScreenFit();
 
         const cam = this.node.getChildByName('Camera')?.getComponent(Camera);
         if (cam) {
@@ -90,6 +104,32 @@ export class GameMain extends Component {
         this.pauseNode.active = false;
     }
 
+    private applyScreenFit() {
+        const vs = view.getVisibleSize();
+        const cut = this.node.getComponent(UITransform);
+        if (cut) {
+            cut.setContentSize(vs.width, vs.height);
+        }
+        this.expandUiRoot();
+        this.expandGameRoot();
+        this.refreshBackgroundSprite();
+        const cam = this.node.getChildByName('Camera')?.getComponent(Camera);
+        if (cam) {
+            cam.orthoHeight = vs.height * 0.5;
+        }
+        this.layoutTopHud();
+        this.layoutBottomButtons();
+        this.syncToastLayout(vs);
+    }
+
+    private syncToastLayout(vs: { width: number; height: number }) {
+        if (!this._toastRoot?.isValid) return;
+        const tw = this._toastRoot.getComponent(Widget);
+        if (tw) {
+            tw.top = Math.min(260, Math.max(120, vs.height * 0.16));
+        }
+    }
+
     private expandUiRoot() {
         const ui = this.node.getChildByName('UI');
         const cu = this.node.getComponent(UITransform);
@@ -99,23 +139,52 @@ export class GameMain extends Component {
         }
     }
 
-    private setupPixelBackground() {
+    private expandGameRoot() {
+        const root = this.node.getChildByName('GameRoot');
+        const cu = this.node.getComponent(UITransform);
+        const ru = root?.getComponent(UITransform);
+        if (root && cu && ru) {
+            ru.setContentSize(cu.contentSize);
+        }
+        const flyLayer = root?.getChildByName('FlyLayer');
+        const fu = flyLayer?.getComponent(UITransform);
+        if (flyLayer && cu && fu) {
+            fu.setContentSize(cu.contentSize);
+        }
+    }
+
+    private refreshBackgroundSprite() {
         const root = this.node.getChildByName('GameRoot');
         const bg = root?.getChildByName('Background');
         if (!bg) return;
-        const sp = bg.getComponent(Sprite);
-        if (sp) {
-            sp.enabled = false;
-        }
-        const g = bg.getComponent(Graphics) || bg.addComponent(Graphics);
         const ut = bg.getComponent(UITransform);
         const vs = view.getVisibleSize();
-        const w = Math.max(vs.width, 1280);
-        const h = Math.max(vs.height, 720);
+        const w = vs.width;
+        const h = vs.height;
         if (ut) {
             ut.setContentSize(w, h);
         }
-        drawGardenBackdrop(g, w * 0.5, h * 0.5);
+        const apply = () => {
+            if (typeof document !== 'undefined' && document.createElement) {
+                const gComp = bg.getComponent(Graphics);
+                if (gComp) {
+                    gComp.destroy();
+                }
+                const tw = Math.min(512, Math.max(256, Math.floor(w * 0.5)));
+                const th = Math.min(900, Math.max(256, Math.floor(h * 0.5)));
+                const canvas = createGardenCanvas(tw, th);
+                const sf = spriteFrameFromCanvas(canvas);
+                let sp = bg.getComponent(Sprite);
+                if (!sp) {
+                    sp = bg.addComponent(Sprite);
+                }
+                sp.spriteFrame = sf;
+                sp.sizeMode = Sprite.SizeMode.CUSTOM;
+                sp.type = Sprite.Type.SIMPLE;
+            }
+        };
+        apply();
+        this.scheduleOnce(apply, 0);
     }
 
     private styleHudPixel() {
