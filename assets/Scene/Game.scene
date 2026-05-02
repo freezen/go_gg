@@ -2326,7 +2326,7 @@
     "pauseNode": {
       "__id__": 16
     },
-    "gameDuration": 60,
+    "gameDuration": 30,
     "spawnInterval": 2,
     "_id": "3ftZWtAMZMJ4Q9re/HhT3h"
   },

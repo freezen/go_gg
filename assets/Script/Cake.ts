@@ -1,5 +1,5 @@
 
-import { _decorator, Component, ProgressBar, Label, Sprite, Graphics, UITransform } from 'cc';
+import { _decorator, Color, Component, ProgressBar, Label, Sprite, SpriteFrame, UITransform, resources } from 'cc';
 import { createCakeCanvas, spriteFrameFromCanvas } from './ProceduralTextures';
 const { ccclass, property } = _decorator;
 
@@ -16,31 +16,41 @@ export class Cake extends Component {
 
     private _currentHealth = 0;
 
+    private loadSpriteFrame(path: string): Promise<SpriteFrame | null> {
+        return new Promise((resolve) => {
+            resources.load(path, SpriteFrame, (err, sf) => {
+                if (err || !sf) {
+                    resolve(null);
+                    return;
+                }
+                resolve(sf);
+            });
+        });
+    }
+
+    private async applyVisual() {
+        let spriteFrame = await this.loadSpriteFrame('pixel/cake/spriteFrame');
+        if (!spriteFrame && typeof document !== 'undefined' && document.createElement) {
+            const canvas = createCakeCanvas();
+            spriteFrame = spriteFrameFromCanvas(canvas);
+        }
+        let sp = this.getComponent(Sprite);
+        if (!sp) {
+            sp = this.addComponent(Sprite);
+        }
+        sp.spriteFrame = spriteFrame;
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        sp.type = Sprite.Type.SIMPLE;
+        sp.color = new Color(255, 255, 255, 0);
+    }
+
     start() {
         this._currentHealth = this.maxHealth;
         const ut = this.getComponent(UITransform);
         if (ut) {
-            ut.setContentSize(160, 150);
+            ut.setContentSize(140, 160);
         }
-        const apply = () => {
-            if (typeof document !== 'undefined' && document.createElement) {
-                const gComp = this.getComponent(Graphics);
-                if (gComp) {
-                    gComp.destroy();
-                }
-                const canvas = createCakeCanvas();
-                const sf = spriteFrameFromCanvas(canvas);
-                let sp = this.getComponent(Sprite);
-                if (!sp) {
-                    sp = this.addComponent(Sprite);
-                }
-                sp.spriteFrame = sf;
-                sp.sizeMode = Sprite.SizeMode.CUSTOM;
-                sp.type = Sprite.Type.SIMPLE;
-            }
-        };
-        apply();
-        this.scheduleOnce(apply, 0);
+        void this.applyVisual();
         this.updateUI();
     }
 

@@ -2,6 +2,7 @@
 import {
     _decorator,
     Component,
+    Color,
     Node,
     Vec3,
     AudioSource,
@@ -9,11 +10,14 @@ import {
     EventTouch,
     AudioClip,
     Graphics,
+    Sprite,
+    SpriteFrame,
     UITransform,
     UIOpacity,
+    resources,
 } from 'cc';
 import { GameMain } from './GameMain';
-import { drawFlyPixels, FlyVisualKind } from './PixelDraw';
+import { createFlyCanvas, FlyType, spriteFrameFromCanvas } from './ProceduralTextures';
 const { ccclass, property } = _decorator;
 
 export enum FlyKind {
@@ -35,7 +39,6 @@ export class Fly extends Component {
     hitClip: AudioClip = null!;
 
     private _audioSource: AudioSource = null!;
-    private _graphics: Graphics = null!;
     private _target: Node | null = null;
     private _gameMain: GameMain | null = null;
     private _isDead = false;
@@ -46,8 +49,72 @@ export class Fly extends Component {
     private _revealDist = 125;
     private _skipSpeedJitter = false;
     private _uiOpacity: UIOpacity | null = null;
+    private _visualNode: Node | null = null;
+    private _visualSprite: Sprite | null = null;
+    private _leftFrame: SpriteFrame | null = null;
+    private _rightFrame: SpriteFrame | null = null;
+    private _facingLeft = false;
+    private _splitBurstTime = 0;
+    private _splitBurstDir = v3(1, 0, 0);
+    private _splitBurstSpeed = 0;
 
-    init(target: Node, gameMain: GameMain, opts?: { kind?: FlyKind; skipSpeedJitter?: boolean }) {
+    private loadSpriteFrame(path: string): Promise<SpriteFrame | null> {
+        return new Promise((resolve) => {
+            resources.load(path, SpriteFrame, (err, sf) => {
+                if (err || !sf) {
+                    resolve(null);
+                    return;
+                }
+                resolve(sf);
+            });
+        });
+    }
+
+    private async loadFlySprite(basePath: string): Promise<SpriteFrame | null> {
+        let sf = await this.loadSpriteFrame(`${basePath}/spriteFrame`);
+        if (!sf) {
+            sf = await this.loadSpriteFrame(basePath);
+        }
+        return sf;
+    }
+
+    private ensureVisualSprite(): Sprite {
+        if (!this._visualNode || !this._visualNode.isValid) {
+            this._visualNode = this.node.getChildByName('Visual');
+            if (!this._visualNode) {
+                this._visualNode = new Node('Visual');
+                this.node.addChild(this._visualNode);
+            }
+            this._visualNode.setPosition(0, 0, 0);
+        }
+        const vut = this._visualNode.getComponent(UITransform) || this._visualNode.addComponent(UITransform);
+        vut.setContentSize(64, 56);
+        this._visualSprite = this._visualNode.getComponent(Sprite) || this._visualNode.addComponent(Sprite);
+        return this._visualSprite;
+    }
+
+    private applySpriteFrame(sf: SpriteFrame) {
+        const sp = this.ensureVisualSprite();
+        sp.enabled = true;
+        sp.spriteFrame = sf;
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        sp.type = Sprite.Type.SIMPLE;
+        sp.color = new Color(255, 255, 255, 255);
+        const g = this.getComponent(Graphics);
+        if (g) {
+            g.enabled = false;
+        }
+    }
+
+    private applyFacingSprite(isLeft: boolean) {
+        if (this._facingLeft === isLeft) return;
+        const sf = isLeft ? this._leftFrame : this._rightFrame;
+        if (!sf) return;
+        this.applySpriteFrame(sf);
+        this._facingLeft = isLeft;
+    }
+
+    init(target: Node, gameMain: GameMain, opts?: { kind?: FlyKind; skipSpeedJitter?: boolean; burstDirection?: Vec3 }) {
         this._target = target;
         this._gameMain = gameMain;
         if (opts?.kind !== undefined) {
@@ -56,20 +123,34 @@ export class Fly extends Component {
         if (opts?.skipSpeedJitter) {
             this._skipSpeedJitter = true;
         }
+        if (this._kind === FlyKind.SplitChild) {
+            this._splitBurstTime = 3;
+            const dir = opts?.burstDirection ? opts.burstDirection.clone() : v3(Math.random() - 0.5, Math.random() - 0.5, 0);
+            if (dir.lengthSqr() < 0.0001) {
+                dir.set(1, 0, 0);
+            }
+            this._splitBurstDir = dir.normalize();
+        }
     }
 
     onLoad() {
-        this._graphics = this.getComponent(Graphics) || this.addComponent(Graphics);
+        const g = this.getComponent(Graphics);
+        if (g) {
+            g.destroy();
+        }
         const ut = this.getComponent(UITransform);
         if (ut) {
-            ut.setContentSize(52, 52);
+            ut.setContentSize(64, 56);
         }
         if (this._kind === FlyKind.SplitMother) {
-            this.node.setScale(1.28, 1.28, 1);
+            this.node.setScale(1.35, 1.35, 1);
         } else if (this._kind === FlyKind.SplitChild) {
-            this.node.setScale(0.72, 0.72, 1);
+            this.node.setScale(0.75, 0.75, 1);
             this.speed *= 1.75;
+            this._splitBurstSpeed = this.speed * 1.35;
         }
+        this.ensureVisualSprite();
+        this.node.angle = 0;
     }
 
     start() {
@@ -82,22 +163,39 @@ export class Fly extends Component {
             this._audioSource.loop = true;
             this._audioSource.play();
         }
-        this.applyVisual();
+        void this.applyVisual();
         this.syncTouch();
     }
 
-    private applyVisual() {
-        if (!this._graphics) return;
+    private async applyVisual() {
+        let flyType = FlyType.Normal;
         if (this._kind === FlyKind.Stealth) {
             this._uiOpacity = this.node.getComponent(UIOpacity) || this.node.addComponent(UIOpacity);
-            this._uiOpacity.opacity = 90;
-            drawFlyPixels(this._graphics, FlyVisualKind.StealthHidden);
+            this._uiOpacity.opacity = 100;
+            flyType = FlyType.StealthHidden;
         } else if (this._kind === FlyKind.SplitMother) {
-            drawFlyPixels(this._graphics, FlyVisualKind.SplitMother);
+            flyType = FlyType.SplitMother;
         } else if (this._kind === FlyKind.SplitChild) {
-            drawFlyPixels(this._graphics, FlyVisualKind.SplitChild);
-        } else {
-            drawFlyPixels(this._graphics, FlyVisualKind.Normal);
+            flyType = FlyType.SplitChild;
+        }
+
+        if (typeof document !== 'undefined' && document.createElement) {
+            const fallbackCanvas = createFlyCanvas(flyType);
+            const fallbackSf = spriteFrameFromCanvas(fallbackCanvas);
+            this.applySpriteFrame(fallbackSf);
+        }
+
+        const isBig = this._kind === FlyKind.SplitMother;
+        const leftPath = isBig ? 'pixel/big_fly_left' : 'pixel/mini_fly_left';
+        const rightPath = isBig ? 'pixel/big_fly_right' : 'pixel/mini_fly_right';
+        this._leftFrame = await this.loadFlySprite(leftPath);
+        this._rightFrame = await this.loadFlySprite(rightPath);
+        if (this._rightFrame) {
+            this.applySpriteFrame(this._rightFrame);
+            this._facingLeft = false;
+        } else if (this._leftFrame) {
+            this.applySpriteFrame(this._leftFrame);
+            this._facingLeft = true;
         }
     }
 
@@ -133,18 +231,23 @@ export class Fly extends Component {
             if (this._uiOpacity) {
                 this._uiOpacity.opacity = 255;
             }
-            drawFlyPixels(this._graphics!, FlyVisualKind.StealthRevealed);
             this.syncTouch();
         }
 
         if (dist > 50) {
+            if (this._kind === FlyKind.SplitChild && this._splitBurstTime > 0) {
+                this._splitBurstTime -= deltaTime;
+                const burstStep = this._splitBurstDir.clone().multiplyScalar(this._splitBurstSpeed * deltaTime);
+                this.node.position = myPos.add(burstStep);
+                this.applyFacingSprite(this._splitBurstDir.x < 0);
+                return;
+            }
             const direction = targetPos.clone().subtract(myPos).normalize();
             const randomOffset = v3(Math.random() - 0.5, Math.random() - 0.5, 0).multiplyScalar(0.5);
             direction.add(randomOffset).normalize();
             const moveStep = direction.multiplyScalar(this.speed * deltaTime);
             this.node.position = myPos.add(moveStep);
-            const angle = (Math.atan2(direction.y, direction.x) * 180) / Math.PI;
-            this.node.angle = angle;
+            this.applyFacingSprite(direction.x < 0);
         } else {
             this._eatTimer += deltaTime;
             if (this._eatTimer >= this._eatInterval) {

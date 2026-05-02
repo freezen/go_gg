@@ -12,7 +12,7 @@ import {
     UITransform,
     view,
     Sprite,
-    Graphics,
+    SpriteFrame,
     Color,
     Camera,
     Widget,
@@ -20,6 +20,7 @@ import {
     tween,
     Tween,
     ResolutionPolicy,
+    resources,
 } from 'cc';
 import { Cake } from './Cake';
 import { Fly, FlyKind } from './Fly';
@@ -57,7 +58,7 @@ export class GameMain extends Component {
     pauseNode: Node = null!;
 
     @property
-    gameDuration: number = 60;
+    gameDuration: number = 30;
 
     @property
     spawnInterval: number = 2;
@@ -69,6 +70,50 @@ export class GameMain extends Component {
     private _isPaused = false;
     private _cake: Cake | null = null;
     private _toastRoot: Node | null = null;
+    private _pixelBgVersion = 0;
+
+    private loadSpriteFrame(path: string): Promise<SpriteFrame | null> {
+        return new Promise((resolve) => {
+            resources.load(path, SpriteFrame, (err, sf) => {
+                if (err || !sf) {
+                    resolve(null);
+                    return;
+                }
+                resolve(sf);
+            });
+        });
+    }
+
+    private setupSprite(node: Node, sf: SpriteFrame, width: number, height: number, tiled = false) {
+        const ut = node.getComponent(UITransform) || node.addComponent(UITransform);
+        ut.setContentSize(width, height);
+        let sp = node.getComponent(Sprite);
+        if (!sp) {
+            sp = node.addComponent(Sprite);
+        }
+        sp.enabled = true;
+        sp.spriteFrame = sf;
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        sp.type = tiled ? Sprite.Type.TILED : Sprite.Type.SIMPLE;
+    }
+
+    private setupCoverBackground(node: Node, sf: SpriteFrame, viewW: number, viewH: number) {
+        let sp = node.getComponent(Sprite);
+        if (!sp) {
+            sp = node.addComponent(Sprite);
+        }
+        sp.enabled = true;
+        sp.spriteFrame = sf;
+        sp.sizeMode = Sprite.SizeMode.RAW;
+        sp.type = Sprite.Type.SIMPLE;
+        const ut = node.getComponent(UITransform) || node.addComponent(UITransform);
+        const srcW = Math.max(1, sf.originalSize.width || sf.rect.width);
+        const srcH = Math.max(1, sf.originalSize.height || sf.rect.height);
+        ut.setContentSize(srcW, srcH);
+        const scale = Math.max(viewW / srcW, viewH / srcH);
+        node.setScale(scale, scale, 1);
+        node.setPosition(0, 0, 0);
+    }
 
     onLoad() {
         view.setDesignResolutionSize(DESIGN_W, DESIGN_H, ResolutionPolicy.FIXED_WIDTH);
@@ -83,11 +128,19 @@ export class GameMain extends Component {
         this.applyScreenFit();
     };
 
+    private getCurrentSpawnInterval() {
+        if (this._timer <= 7) {
+            return Math.max(0.1, this.spawnInterval / 1.3);
+        }
+        return this.spawnInterval;
+    }
+
     start() {
         this._timer = this.gameDuration;
         this._score = 0;
         this._isGameOver = false;
         this._isPaused = false;
+        console.log('[GAME_CFG] gameDuration=', this.gameDuration);
 
         this._cake = this.cakeNode.getComponent(Cake);
 
@@ -109,6 +162,12 @@ export class GameMain extends Component {
         const cut = this.node.getComponent(UITransform);
         if (cut) {
             cut.setContentSize(vs.width, vs.height);
+        }
+        const gameRoot = this.node.getChildByName('GameRoot');
+        const ui = this.node.getChildByName('UI');
+        if (gameRoot && ui) {
+            gameRoot.setSiblingIndex(0);
+            ui.setSiblingIndex(1);
         }
         this.expandUiRoot();
         this.expandGameRoot();
@@ -157,6 +216,7 @@ export class GameMain extends Component {
         const root = this.node.getChildByName('GameRoot');
         const bg = root?.getChildByName('Background');
         if (!bg) return;
+        bg.setSiblingIndex(0);
         const ut = bg.getComponent(UITransform);
         const vs = view.getVisibleSize();
         const w = vs.width;
@@ -164,27 +224,31 @@ export class GameMain extends Component {
         if (ut) {
             ut.setContentSize(w, h);
         }
-        const apply = () => {
-            if (typeof document !== 'undefined' && document.createElement) {
-                const gComp = bg.getComponent(Graphics);
-                if (gComp) {
-                    gComp.destroy();
-                }
-                const tw = Math.min(512, Math.max(256, Math.floor(w * 0.5)));
-                const th = Math.min(900, Math.max(256, Math.floor(h * 0.5)));
-                const canvas = createGardenCanvas(tw, th);
-                const sf = spriteFrameFromCanvas(canvas);
-                let sp = bg.getComponent(Sprite);
-                if (!sp) {
-                    sp = bg.addComponent(Sprite);
-                }
-                sp.spriteFrame = sf;
-                sp.sizeMode = Sprite.SizeMode.CUSTOM;
-                sp.type = Sprite.Type.SIMPLE;
+        const version = ++this._pixelBgVersion;
+        void this.buildPixelBackground(version, root, bg, w, h);
+    }
+
+    private async buildPixelBackground(version: number, root: Node, bg: Node, w: number, h: number) {
+        const bgSf = await this.loadSpriteFrame('pixel/bg/spriteFrame');
+        if (version !== this._pixelBgVersion) return;
+
+        if (!bgSf) {
+            const tw = Math.min(512, Math.max(256, Math.floor(w * 0.5)));
+            const th = Math.min(900, Math.max(256, Math.floor(h * 0.5)));
+            const canvas = createGardenCanvas(tw, th);
+            const fallback = spriteFrameFromCanvas(canvas);
+            this.setupSprite(bg, fallback, w, h);
+            const legacy = root.getChildByName('PixelBackgroundLayer');
+            if (legacy?.isValid) {
+                legacy.destroy();
             }
-        };
-        apply();
-        this.scheduleOnce(apply, 0);
+            return;
+        }
+        let layer = root.getChildByName('PixelBackgroundLayer');
+        if (layer?.isValid) {
+            layer.destroy();
+        }
+        this.setupCoverBackground(bg, bgSf, w, h);
     }
 
     private styleHudPixel() {
@@ -394,8 +458,9 @@ export class GameMain extends Component {
         }
 
         this._spawnTimer += deltaTime;
-        if (this._spawnTimer >= this.spawnInterval) {
-            this._spawnTimer = 0;
+        const currentSpawnInterval = this.getCurrentSpawnInterval();
+        while (this._spawnTimer >= currentSpawnInterval) {
+            this._spawnTimer -= currentSpawnInterval;
             this.spawnFly();
         }
 
@@ -421,10 +486,12 @@ export class GameMain extends Component {
 
         const flyNode = instantiate(this.flyPrefab);
         const flyComp = flyNode.getComponent(Fly);
+        const pickedKind = this.pickFlyKind();
         if (flyComp) {
-            flyComp.init(this.cakeNode, this, { kind: this.pickFlyKind() });
+            flyComp.init(this.cakeNode, this, { kind: pickedKind });
         }
         this.flyLayer.addChild(flyNode);
+        flyNode.setSiblingIndex(this.flyLayer.children.length - 1);
 
         const side = Math.floor(Math.random() * 4);
         let pos = v3(0, 0, 0);
@@ -453,13 +520,18 @@ export class GameMain extends Component {
     spawnSplitChildren(origin: Vec3, count: number) {
         if (!this.flyPrefab || !this.flyLayer) return;
         for (let i = 0; i < count; i++) {
+            const t = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.8;
             const flyNode = instantiate(this.flyPrefab);
             const flyComp = flyNode.getComponent(Fly);
             if (flyComp) {
-                flyComp.init(this.cakeNode, this, { kind: FlyKind.SplitChild, skipSpeedJitter: true });
+                flyComp.init(this.cakeNode, this, {
+                    kind: FlyKind.SplitChild,
+                    skipSpeedJitter: true,
+                    burstDirection: v3(Math.cos(t), Math.sin(t), 0),
+                });
             }
             this.flyLayer.addChild(flyNode);
-            const t = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.8;
+            flyNode.setSiblingIndex(this.flyLayer.children.length - 1);
             const r = 18 + Math.random() * 14;
             flyNode.position = v3(origin.x + Math.cos(t) * r, origin.y + Math.sin(t) * r, 0);
         }
